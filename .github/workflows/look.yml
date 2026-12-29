@@ -1,7 +1,7 @@
 name: look
 on:
   push:
-    paths: [sunmoon.blood, variants.txt, .github/workflows/look.yml]
+    paths: [variants.txt]
   workflow_dispatch:
 permissions:
   contents: write

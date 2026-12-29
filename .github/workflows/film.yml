@@ -1,0 +1,74 @@
+name: film
+on:
+  push:
+    paths: [.github/workflows/film.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  BLOODSHOT_REF: 699bb48f72e8bff6df591ef8f80a5e5dbb9c4084
+  BLOOD_CC: clang-20
+  CC: clang-20
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: timeout 300 bash setup.sh || timeout 400 bash setup.sh
+      - run: |
+          git init -q bs && cd bs
+          git fetch -q --depth 1 https://github.com/anomalyco/bloodshot.git $BLOODSHOT_REF && git checkout -q FETCH_HEAD
+          cp ../sunmoon.blood src/examples/flagship/
+          bash scripts/install-toolchain.sh
+          FONTCONFIG_FILE=$PWD/scripts/fonts-linux.conf ./scripts/bloodshot build sunmoon
+          cp target/sunmoon scripts/fonts-linux.conf ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: |
+            sunmoon
+            fonts-linux.conf
+  render:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - run: timeout 300 bash setup.sh || timeout 400 bash setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+      # 150 frames at 30 fps from a 60 fps timeline, dealt round-robin to the 20 runners.
+      - run: |
+          chmod +x sunmoon
+          at=$(for i in $(seq ${{ matrix.k }} 20 149); do printf 'f%d,' $(( i * 2 )); done)
+          FONTCONFIG_FILE=$PWD/fonts-linux.conf BLOODSHOT_TRACE=cpu BLOODSHOT_SPP=16 ./sunmoon --size 1280x720 --scale 1 --stills out --at ${at%,}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.k }}
+          path: out
+  video:
+    needs: render
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          merge-multiple: true
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          mkdir seq
+          for i in $(seq 0 149); do cp out/f$(( i * 2 )).png seq/$(printf %04d $i).png; done
+          ffmpeg -v error -framerate 30 -i seq/%04d.png \
+            -f lavfi -i "anoisesrc=color=brown:r=48000:d=5:a=0.35:seed=3" \
+            -af "lowpass=f=900,tremolo=f=0.4:d=0.5,afade=t=in:d=0.6,afade=t=out:st=4.3:d=0.7" \
+            -c:v libx264 -crf 17 -pix_fmt yuv420p -c:a aac -t 5 -movflags +faststart sunmoon.mp4
+          gh release create film-$GITHUB_RUN_NUMBER sunmoon.mp4 seq/0000.png --repo $GITHUB_REPOSITORY --title "Sun and Moon film $GITHUB_RUN_NUMBER"
