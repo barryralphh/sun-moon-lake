@@ -1,0 +1,20 @@
+01 base|
+02 sun nearly down|sun_el=1.5
+03 sun high|sun_el=18
+04 sun toward centre|sun_az=8
+05 giant moon|moon_size=7
+06 crescent moon|moon_phase=0.28
+07 moon beside sun|moon_az=12 moon_el=13
+08 no haze|haze=0
+09 thick haze|haze=2.6
+10 mirror water|wind=0.6
+11 windy water|wind=6
+12 clear sky|clouds=0
+13 heavy clouds|clouds=0.68
+14 darker|exposure=0.65
+15 brighter|exposure=1.6
+16 wide lens|lens=18
+17 long lens|lens=50
+18 strong moonlight|moon_light=5
+19 dusty red air|turbidity=7
+20 low camera|camera_y=1.3

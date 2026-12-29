@@ -1,0 +1,384 @@
+/// Sun and Moon. A mountain lake at dusk with both in one sky. Every look knob is a --set parameter.
+namespace bloodshot.sunmoon
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv fn hash(x: f32, y: f32) -> f32 {
+    let h = std.f32.sin(x * 127.1 + y * 311.7) * 43758.547
+    h - std.f32.floor(h)
+}
+priv fn noise(x: f32, y: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let fx = x - ix
+    let fy = y - iy
+    let ux = fx * fx * (3.0 - 2.0 * fx)
+    let uy = fy * fy * (3.0 - 2.0 * fy)
+    let a = hash(ix, iy)
+    let b = hash(ix + 1.0, iy)
+    let c = hash(ix, iy + 1.0)
+    let d = hash(ix + 1.0, iy + 1.0)
+    a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+}
+priv fn fbm(x: f32, y: f32) -> f32 {
+    noise(x, y) * 0.5 + noise(x * 2.03 + 7.1, y * 2.03) * 0.25 + noise(x * 4.11, y * 4.11 + 3.3) * 0.125
+        + noise(x * 8.3, y * 8.3) * 0.0625 + noise(x * 16.7, y * 16.7) * 0.031
+}
+priv fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Ground height in metres. The water plane is y = 0.
+priv fn ground(x: f32, z: f32) -> f32 {
+    let wobble = (fbm(x * 0.021, z * 0.021) - 0.5) * 46.0
+    let side = smooth(34.0, 92.0, std.f32.abs(x) - z * 0.24 + wobble)
+    let far = smooth(300.0, 390.0, z + wobble * 1.6)
+    let ridge = 1.0 - std.f32.abs(fbm(x * 0.0062 + 11.0, z * 0.0062) * 2.0 - 1.0)
+    let peaks = smooth(390.0, 690.0, z) * std.f32.pow(ridge, 2.2) * (105.0 + 85.0 * smooth(40.0, 300.0, std.f32.abs(x)))
+    let hills = side * (5.0 + 24.0 * fbm(x * 0.014, z * 0.014) * smooth(40.0, 260.0, std.f32.abs(x)))
+    let bank = smooth(11.0, 3.0, z + std.f32.abs(x) * -0.55 + wobble * 0.12) * 1.3
+    let land = std.f32.max(std.f32.max(hills, far * (3.0 + 7.0 * fbm(x * 0.03, z * 0.03)) + peaks), bank)
+    land + (fbm(x * 0.19, z * 0.19) - 0.5) * 1.5 * std.f32.max(side, far) - 1.2
+}
+
+/// One strip of terrain as a height mesh, keeping only the part in [z0, z1].
+priv fn terrain(x0: f32, x1: f32, z0: f32, z1: f32, nx: u64, nz: u64, snow: bool) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let dx = (x1 - x0) / nx.to_f32()
+    let dz = (z1 - z0) / nz.to_f32()
+    for j in 0..(nz + 1) {
+        let z = z0 + dz * j.to_f32()
+        for i in 0..(nx + 1) {
+            let x = x0 + dx * i.to_f32()
+            let y = ground(x, z)
+            let n = v(ground(x - dx, z) - ground(x + dx, z), 2.0 * dx, ground(x, z - dz) - ground(x, z + dz)).unit()
+            m.vertex(v(x, y, z), n, x * 0.1, z * 0.1)
+        }
+    }
+    let row = nx + 1
+    for j in 0..nz {
+        for i in 0..nx {
+            let a = j * row + i
+            let h = ground(x0 + dx * (i.to_f32() + 0.5), z0 + dz * (j.to_f32() + 0.5))
+            let white = h > 62.0 + 30.0 * fbm(i.to_f32() * 0.11, j.to_f32() * 0.11)
+            if white == snow {
+                m.triangle(a, a + row, a + 1)
+                m.triangle(a + 1, a + row, a + row + 1)
+            }
+        }
+    }
+    m
+}
+
+priv fn rock_point(seed: f32, i: u64, j: u64) -> bloodshot.V3 {
+    let a = std.f32.PI * j.to_f32() / 28.0
+    let b = std.f32.TAU * i.to_f32() / 28.0
+    let d = v(std.f32.sin(a) * std.f32.cos(b), std.f32.cos(a), std.f32.sin(a) * std.f32.sin(b))
+    let r = 0.65 + 0.7 * fbm(d.x * 1.7 + seed, d.z * 1.7 + d.y * 1.3)
+    v(d.x * r, d.y * r * 0.62, d.z * r)
+}
+
+priv fn rock(seed: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let n: u64 = 28
+    for j in 0..(n + 1) {
+        for i in 0..(n + 1) {
+            let p = rock_point(seed, i, j)
+            m.vertex(p, v(p.x, p.y * 2.0, p.z).unit(), i.to_f32() * 0.1, j.to_f32() * 0.1)
+        }
+    }
+    let row = n + 1
+    for j in 0..n {
+        for i in 0..n {
+            let a = j * row + i
+            m.triangle(a, a + 1, a + row)
+            m.triangle(a + 1, a + row + 1, a + row)
+        }
+    }
+    m
+}
+
+@derive(Copy)
+priv struct Settings {
+    sun_el: f32
+    sun_az: f32
+    moon_el: f32
+    moon_az: f32
+    moon_size: f32
+    moon_phase: f32
+    haze: f32
+    wind: f32
+    clouds: f32
+    exposure: f32
+    lens: f32
+    turbidity: f32
+    sun_power: f32
+    moon_light: f32
+    camera_y: f32
+}
+
+priv fn knob(mut params: bloodshot.FilmParams, name: str, initial: f64, min: f64, max: f64) -> f32 fails { bloodshot.Error } {
+    params.float(bloodshot.FloatParam { name: name.clone(), domain: .Look, initial, min, max, help: "look knob" })?.to_f32()
+}
+
+priv fn controls(mut p: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    Settings {
+        sun_el: knob(mut p, "sun_el", 7.0, -6.0, 40.0)?
+        sun_az: knob(mut p, "sun_az", 27.0, -60.0, 60.0)?
+        moon_el: knob(mut p, "moon_el", 22.0, 3.0, 40.0)?
+        moon_az: knob(mut p, "moon_az", -20.0, -60.0, 60.0)?
+        moon_size: knob(mut p, "moon_size", 3.2, 0.4, 9.0)?
+        moon_phase: knob(mut p, "moon_phase", 0.75, 0.05, 1.0)?
+        haze: knob(mut p, "haze", 0.7, 0.0, 6.0)?
+        wind: knob(mut p, "wind", 2.2, 0.3, 9.0)?
+        clouds: knob(mut p, "clouds", 0.32, 0.0, 0.9)?
+        exposure: knob(mut p, "exposure", 1.0, 0.2, 4.0)?
+        lens: knob(mut p, "lens", 26.0, 16.0, 85.0)?
+        turbidity: knob(mut p, "turbidity", 3.2, 1.6, 9.0)?
+        sun_power: knob(mut p, "sun_power", 1.0, 0.0, 4.0)?
+        moon_light: knob(mut p, "moon_light", 1.0, 0.0, 8.0)?
+        camera_y: knob(mut p, "camera_y", 3.2, 1.0, 20.0)?
+    }
+}
+
+priv fn toward(el_deg: f32, az_deg: f32) -> bloodshot.V3 {
+    let e = el_deg * std.f32.PI / 180.0
+    let a = az_deg * std.f32.PI / 180.0
+    v(std.f32.cos(e) * std.f32.sin(a), std.f32.sin(e), std.f32.cos(e) * std.f32.cos(a))
+}
+
+/// Physical sky with the sun disc and a phased, cratered moon painted into the same panorama.
+priv fn sky(s: Settings) -> bloodshot.Color2D {
+    let c = bloodshot.bake_physical_sky(2048u32, 1024u32, bloodshot.PhysicalSkyOptions {
+        sun_elevation_deg: s.sun_el
+        sun_azimuth_deg: s.sun_az
+        turbidity: s.turbidity
+        dust_density: 1.3
+        ozone_density: 1.6
+        ground_albedo: v(0.1, 0.1, 0.12)
+        clouds: bloodshot.CloudLayerOptions { coverage: s.clouds, density: 0.9, cirrus: s.clouds * 0.8, seed: 7u32 }
+    })
+    let sun = toward(s.sun_el, s.sun_az)
+    let moon = toward(s.moon_el, s.moon_az)
+    let right = v(0.0, 1.0, 0.0).cross(moon).unit()
+    let up = moon.cross(right).unit()
+    let radius = s.moon_size * 0.5 * std.f32.PI / 180.0
+    let turn = (1.0 - s.moon_phase) * std.f32.PI
+    let lamp = v(std.f32.sin(turn), 0.15, std.f32.cos(turn)).unit()
+    for y in 0u32..1024u32 {
+        let theta = (y.to_f32() + 0.5) * std.f32.PI / 1024.0
+        for x in 0u32..2048u32 {
+            let yaw = (0.5 - (x.to_f32() + 0.5) / 2048.0) * std.f32.TAU
+            let d = v(std.f32.sin(theta) * std.f32.sin(yaw), std.f32.cos(theta), std.f32.sin(theta) * std.f32.cos(yaw))
+            let sc = d.dot(sun)
+            let mc = d.dot(moon)
+            if sc > 0.985 || mc > 0.985 {
+                let px = c.get(x, y)
+                let r = px.r
+                let g = px.g
+                let b = px.b
+                if sc > 0.985 {
+                    let ang = std.f32.acos(std.f32.min(sc, 1.0))
+                    let disc = smooth(0.0150, 0.0115, ang) * s.sun_power
+                    let glow = std.f32.exp(-ang * 38.0) * 1.3 * s.sun_power
+                    r = r + disc * 22.0 + glow
+                    g = g + disc * 12.0 + glow * 0.55
+                    b = b + disc * 4.5 + glow * 0.22
+                }
+                if mc > 0.985 {
+                    let ang = std.f32.acos(std.f32.min(mc, 1.0))
+                    let halo = std.f32.exp(-ang * 60.0) * 0.035
+                    r = r + halo * 0.75
+                    g = g + halo * 0.85
+                    b = b + halo
+                    if ang < radius {
+                        let mx = d.dot(right) / radius
+                        let my = d.dot(up) / radius
+                        let mz = std.f32.sqrt(std.f32.max(0.0, 1.0 - mx * mx - my * my))
+                        let lit = smooth(-0.04, 0.22, v(mx, my, mz).dot(lamp))
+                        let seas = smooth(0.40, 0.60, fbm(mx * 2.3 + 4.0, my * 2.3 + 9.0))
+                        let craters = 0.82 + 0.36 * fbm(mx * 9.0, my * 9.0)
+                        let tone = (1.0 - 0.45 * seas) * craters * (0.72 + 0.28 * mz)
+                        let edge = smooth(radius, radius * 0.96, ang)
+                        let k = edge * (lit * tone * 0.2 + 0.004)
+                        r = r * (1.0 - edge * 0.85) + k * 0.97
+                        g = g * (1.0 - edge * 0.85) + k
+                        b = b * (1.0 - edge * 0.85) + k * 1.06
+                    }
+                }
+                c.set(x, y, bloodshot.Rgba2D { r, g, b, a: 1.0 })
+            }
+        }
+    }
+    c
+}
+
+@derive(Copy)
+pub struct World {
+    priv s: Settings
+    priv env: bloodshot.Map3D
+    priv water: bloodshot.MeshId
+    priv land: bloodshot.MeshId
+    priv snow: bloodshot.MeshId
+    priv rock_a: bloodshot.MeshId
+    priv rock_b: bloodshot.MeshId
+    priv bark_a: bloodshot.MeshId
+    priv leaf_a: bloodshot.MeshId
+    priv bark_b: bloodshot.MeshId
+    priv leaf_b: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+}
+
+impl bloodshot.Painter for World {
+    fn draw(r: World, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("lake", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let s = r.s
+            let t = bloodshot.secs(sample.t_ns)
+            let eye = v(0.0, s.camera_y, -4.0 + t * 1.5)
+            let aim = v(0.0, s.camera_y + 14.0, 100.0)
+            let cam = bloodshot.Camera3D.photograph(eye, aim, 90.0, 0.024, s.lens * 0.001, 11.0)
+            stage.scene3d.begin(cam, bloodshot.Trace3D {
+                spp: 40u32, bounces: 4u32, sample_key: .Some(41u64)
+                denoise_passes: 3u32, coverage_filter: 0.5
+                exposure: s.exposure
+                hdri: bloodshot.Environment3D { image: r.env, linear_filter: true }
+                fog: bloodshot.Fog {
+                    density: 0.00042 * s.haze, height_falloff: 0.022, start_m: 30.0, max_opacity: 0.93
+                    color: v(0.30, 0.31, 0.40), sky_blend: 0.85, sun_inscatter: 0.5, anisotropy: 0.7
+                }
+            })
+            let id = bloodshot.Transform3D {}
+            stage.scene3d.instance(r.water, id, bloodshot.Material3D {
+                albedo: v(0.006, 0.016, 0.022), roughness: 0.035, base_ior: 1.333
+            })
+            stage.scene3d.instance(r.land, id, bloodshot.Material3D { albedo: v(0.042, 0.048, 0.038), roughness: 0.92 })
+            stage.scene3d.instance(r.snow, id, bloodshot.Material3D { albedo: v(0.72, 0.74, 0.8), roughness: 0.75 })
+
+            // Rocks along the near bank and the side shores.
+            for i in 0u32..90u32 {
+                let k = i.to_f32()
+                let z = if i < 34u32 { 3.0 + 13.0 * hash(k, 2.0) } else { 14.0 + 150.0 * hash(k, 3.0) }
+                let flank = if hash(k, 4.0) < 0.5 { -1.0 } else { 1.0 }
+                let x = if i < 34u32 { flank * (4.0 + 14.0 * hash(k, 5.0)) } else { flank * (34.0 + z * 0.24 + 22.0 * hash(k, 6.0)) }
+                let y = ground(x, z)
+                if y > -1.0 && y < 4.0 {
+                    let big = if i < 34u32 { 0.28 + 0.9 * hash(k, 7.0) * hash(k, 8.0) } else { 0.6 + 2.0 * hash(k, 7.0) }
+                    let pose = bloodshot.Transform3D.at(v(x, std.f32.max(y, -0.15), z)).yaw(k * 2.4).scaled(big, big, big)
+                    stage.scene3d.instance(if i % 2u32 == 0u32 { r.rock_a } else { r.rock_b }, pose,
+                        bloodshot.Material3D { albedo: v(0.09, 0.085, 0.085), roughness: 0.62 })
+                }
+            }
+
+            // Pines wherever there is dry, gentle ground.
+            for i in 0u32..5200u32 {
+                let k = i.to_f32()
+                let x = (hash(k, 11.0) - 0.5) * 520.0
+                let z = 14.0 + 455.0 * hash(k, 12.0)
+                let y = ground(x, z)
+                if y > 0.35 && y < 46.0 {
+                    let size = 0.75 + 0.9 * hash(k, 13.0)
+                    let pose = bloodshot.Transform3D.at(v(x, y - 0.2, z)).yaw(k * 1.7).scaled(size, size, size)
+                    let first = i % 2u32 == 0u32
+                    stage.scene3d.instance(if first { r.bark_a } else { r.bark_b }, pose,
+                        bloodshot.Material3D { albedo: v(0.05, 0.032, 0.022), roughness: 0.9 })
+                    stage.scene3d.instance(if first { r.leaf_a } else { r.leaf_b }, pose,
+                        bloodshot.Material3D { albedo: v(0.014, 0.038, 0.022), roughness: 0.75, diffuse_transmission: 0.25 })
+                    stage.scene3d.instance(if first { r.leaf_a } else { r.leaf_b }, pose.yaw(1.1),
+                        bloodshot.Material3D { albedo: v(0.012, 0.032, 0.02), roughness: 0.75, diffuse_transmission: 0.25 })
+                }
+            }
+
+            // Framing pines close to the camera.
+            for i in 0u32..90u32 {
+                let k = i.to_f32()
+                let flank = if i % 2u32 == 0u32 { -1.0 } else { 1.0 }
+                let z = 48.0 + 56.0 * hash(k, 21.0)
+                let x = flank * (z * 0.52 + 2.0 + 20.0 * hash(k, 22.0))
+                let y = ground(x, z)
+                if y < 0.25 { continue }
+                let size = 0.65 + 0.55 * hash(k, 23.0)
+                let pose = bloodshot.Transform3D.at(v(x, y - 0.3, z)).yaw(k).scaled(size, size, size)
+                stage.scene3d.instance(r.bark_a, pose, bloodshot.Material3D { albedo: v(0.04, 0.026, 0.018), roughness: 0.9 })
+                for turn in 0u32..3u32 {
+                    stage.scene3d.instance(r.leaf_a, pose.yaw(turn.to_f32() * 0.8),
+                        bloodshot.Material3D { albedo: v(0.01, 0.028, 0.017), roughness: 0.75, diffuse_transmission: 0.2 })
+                }
+            }
+
+            stage.scene3d.directional(r.card, toward(std.f32.max(s.sun_el, 1.0), s.sun_az).mul(-1.0), 0.6,
+                v(2.6, 1.35, 0.6).mul(s.sun_power))
+            stage.scene3d.directional(r.card, toward(s.moon_el + 32.0, s.moon_az).mul(-1.0), 1.5,
+                v(0.10, 0.15, 0.27).mul(s.moon_light))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.08, bloom_threshold: 1.3, bloom_intensity: 0.07
+                bloom_radius_px: 22.0, vignette: 0.22
+            })
+        }
+    }
+}
+
+/// The stock pine with longer, denser needle sprays so it reads from across the lake.
+priv fn full_pine(seed: u64) -> bloodshot.TreeSpec {
+    let spec = bloodshot.TreeSpecies.Pine.spec(seed)
+    let needles = bloodshot.PhyllotaxisOptions {
+        internode_m: 0.11, leaf_length: 0.34, leaf_width_ratio: 0.30, max_twig_radius: 0.04, max_leaves: 6000u32
+        ..spec.foliage
+    }
+    bloodshot.TreeSpec { foliage: needles, ..spec }
+}
+
+priv fn film(s: Settings) -> bloodshot.Scene<World> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let env = sky(s).upload_env_hdr(mut g)?
+    let ocean = bloodshot.Ocean.new(bloodshot.OceanConfig {
+        resolution: 128u32, wind_speed: s.wind, wind_dir_rad: 1.9, fetch_m: 900.0, depth_m: 12.0, seed: 5u64
+        cascades: [
+            bloodshot.OceanCascade { length_m: 61.0 }, bloodshot.OceanCascade { length_m: 13.0 }
+            bloodshot.OceanCascade { length_m: 2.9 }
+        ]
+    })?
+    let sea = ocean.bake_mesh(0.0, bloodshot.OceanBakeOptions {
+        width_m: 420.0, depth_m: 470.0, origin_x: -210.0, origin_z: -30.0, grid_x: 700u32, grid_z: 900u32
+    })?
+    let a = bloodshot.BotanicalTree.grow(full_pine(3u64))
+    let b = bloodshot.BotanicalTree.grow(full_pine(17u64))
+    let world = World {
+        s, env
+        water: g.add(sea.mesh)
+        land: g.add(terrain(-620.0, 620.0, -30.0, 780.0, 560u64, 440u64, false))
+        snow: g.add(terrain(-620.0, 620.0, -30.0, 780.0, 560u64, 440u64, true))
+        rock_a: g.add(rock(1.3)), rock_b: g.add(rock(8.9))
+        bark_a: g.add(a.bark), leaf_a: g.add(a.foliage)
+        bark_b: g.add(b.bark), leaf_b: g.add(b.foliage)
+        card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Dusk")
+    seq.seek(bloodshot.ms(4000))
+    bloodshot.Scene<World> {
+        title: "Sun and Moon", duration_ns: bloodshot.ms(4000), rig: move world, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+priv fn bind_controls(mut p: bloodshot.FilmParams) -> Result<Settings, bloodshot.Error> {
+    try { .Ok(controls(mut p)?) } catch { e => .Err(e) }
+}
+
+priv fn build_film(s: Settings) -> Result<bloodshot.Scene<World>, bloodshot.Error> {
+    try { .Ok(film(s)?) } catch { e => .Err(e) }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    bloodshot.run_parametric_cli(args, bind_controls, build_film)
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

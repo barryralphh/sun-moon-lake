@@ -1,0 +1,74 @@
+name: look
+on:
+  push:
+    paths: [sunmoon.blood, variants.txt, .github/workflows/look.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  BLOODSHOT_REF: 699bb48f72e8bff6df591ef8f80a5e5dbb9c4084
+  BLOOD_CC: clang-20
+  CC: clang-20
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash setup.sh
+      - run: |
+          git init -q bs && cd bs
+          git fetch -q --depth 1 https://github.com/anomalyco/bloodshot.git $BLOODSHOT_REF && git checkout -q FETCH_HEAD
+          cp ../sunmoon.blood src/examples/flagship/
+          bash scripts/install-toolchain.sh
+          FONTCONFIG_FILE=$PWD/scripts/fonts-linux.conf ./scripts/bloodshot build sunmoon
+          cp target/sunmoon scripts/fonts-linux.conf ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: |
+            sunmoon
+            fonts-linux.conf
+  render:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+      - run: |
+          chmod +x sunmoon; mkdir out
+          n=$(printf %02d ${{ matrix.v }})
+          line=$(sed -n "$(( ${{ matrix.v }} + 1 ))p" variants.txt)
+          args=""; for kv in ${line#*|}; do args="$args --set $kv"; done
+          start=$(date +%s)
+          FONTCONFIG_FILE=$PWD/fonts-linux.conf BLOODSHOT_TRACE=cpu BLOODSHOT_SPP=24 ./sunmoon --size 1280x720 --scale 1 --still out/$n.png --at f0 $args
+          echo $(( $(date +%s) - start )) > out/$n.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: look-${{ matrix.v }}
+          path: out
+  sheet:
+    needs: render
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: look-*
+          merge-multiple: true
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pip install -q pillow
+          python3 sheet.py
+          gh release create look-$GITHUB_RUN_NUMBER sheet.jpg out/*.png --title "Look round $GITHUB_RUN_NUMBER" --notes "$(cat variants.txt)"
