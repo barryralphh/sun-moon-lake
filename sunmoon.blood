@@ -99,6 +99,23 @@ priv fn rock(seed: f32) -> bloodshot.Mesh3D {
     m
 }
 
+/// A clump of curved blades for the near bank.
+priv fn tuft() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0u32..70u32 {
+        let k = i.to_f32()
+        let root = v((hash(k, 31.0) - 0.5) * 0.5, 0.0, (hash(k, 32.0) - 0.5) * 0.5)
+        let tall = 0.3 + 0.55 * hash(k, 33.0)
+        let lean = v((hash(k, 34.0) - 0.5) * 0.55, 0.0, (hash(k, 35.0) - 0.5) * 0.55)
+        let a = i.to_u64() * 3
+        m.vertex(root.add(v(-0.012, 0.0, 0.0)), v(0.0, 0.3, -1.0).unit(), 0.0, 0.0)
+        m.vertex(root.add(v(0.012, 0.0, 0.0)), v(0.0, 0.3, -1.0).unit(), 1.0, 0.0)
+        m.vertex(root.add(lean).add(v(0.0, tall, 0.0)), v(0.0, 0.3, -1.0).unit(), 0.5, 1.0)
+        m.triangle(a, a + 1, a + 2)
+    }
+    m
+}
+
 @derive(Copy)
 priv struct Settings {
     sun_el: f32
@@ -116,6 +133,7 @@ priv struct Settings {
     sun_power: f32
     moon_light: f32
     camera_y: f32
+    grass: f32
 }
 
 priv fn knob(mut params: bloodshot.FilmParams, name: str, initial: f64, min: f64, max: f64) -> f32 fails { bloodshot.Error } {
@@ -124,21 +142,22 @@ priv fn knob(mut params: bloodshot.FilmParams, name: str, initial: f64, min: f64
 
 priv fn controls(mut p: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
     Settings {
-        sun_el: knob(mut p, "sun_el", 7.0, -6.0, 40.0)?
+        sun_el: knob(mut p, "sun_el", 3.0, -6.0, 40.0)?
         sun_az: knob(mut p, "sun_az", 27.0, -60.0, 60.0)?
         moon_el: knob(mut p, "moon_el", 22.0, 3.0, 40.0)?
         moon_az: knob(mut p, "moon_az", -20.0, -60.0, 60.0)?
-        moon_size: knob(mut p, "moon_size", 3.2, 0.4, 9.0)?
+        moon_size: knob(mut p, "moon_size", 5.0, 0.4, 9.0)?
         moon_phase: knob(mut p, "moon_phase", 0.75, 0.05, 1.0)?
-        haze: knob(mut p, "haze", 0.7, 0.0, 6.0)?
-        wind: knob(mut p, "wind", 2.2, 0.3, 9.0)?
-        clouds: knob(mut p, "clouds", 0.32, 0.0, 0.9)?
+        haze: knob(mut p, "haze", 0.8, 0.0, 6.0)?
+        wind: knob(mut p, "wind", 3.5, 0.3, 9.0)?
+        clouds: knob(mut p, "clouds", 0.5, 0.0, 0.9)?
         exposure: knob(mut p, "exposure", 1.0, 0.2, 4.0)?
         lens: knob(mut p, "lens", 26.0, 16.0, 85.0)?
         turbidity: knob(mut p, "turbidity", 3.2, 1.6, 9.0)?
         sun_power: knob(mut p, "sun_power", 1.0, 0.0, 4.0)?
-        moon_light: knob(mut p, "moon_light", 1.0, 0.0, 8.0)?
+        moon_light: knob(mut p, "moon_light", 4.0, 0.0, 8.0)?
         camera_y: knob(mut p, "camera_y", 3.2, 1.0, 20.0)?
+        grass: knob(mut p, "grass", 1.0, 0.0, 3.0)?
     }
 }
 
@@ -201,10 +220,11 @@ priv fn sky(s: Settings) -> bloodshot.Color2D {
                         let craters = 0.82 + 0.36 * fbm(mx * 9.0, my * 9.0)
                         let tone = (1.0 - 0.45 * seas) * craters * (0.72 + 0.28 * mz)
                         let edge = smooth(radius, radius * 0.96, ang)
-                        let k = edge * (lit * tone * 0.2 + 0.004)
-                        r = r * (1.0 - edge * 0.85) + k * 0.97
-                        g = g * (1.0 - edge * 0.85) + k
-                        b = b * (1.0 - edge * 0.85) + k * 1.06
+                        let k = edge * lit * tone * 0.26
+                        // The unlit side stays sky blue, as a real daytime moon does.
+                        r = r * (1.0 - edge * lit * 0.6) + k * 0.97
+                        g = g * (1.0 - edge * lit * 0.6) + k
+                        b = b * (1.0 - edge * lit * 0.6) + k * 1.06
                     }
                 }
                 c.set(x, y, bloodshot.Rgba2D { r, g, b, a: 1.0 })
@@ -228,6 +248,7 @@ pub struct World {
     priv bark_b: bloodshot.MeshId
     priv leaf_b: bloodshot.MeshId
     priv card: bloodshot.MeshId
+    priv grass: bloodshot.MeshId
 }
 
 impl bloodshot.Painter for World {
@@ -268,6 +289,20 @@ impl bloodshot.Painter for World {
                     stage.scene3d.instance(if i % 2u32 == 0u32 { r.rock_a } else { r.rock_b }, pose,
                         bloodshot.Material3D { albedo: v(0.09, 0.085, 0.085), roughness: 0.62 })
                 }
+            }
+
+            let clumps = (s.grass * 1400.0).to_u32()
+            for i in 0u32..clumps {
+                let k = i.to_f32()
+                let x = (hash(k, 41.0) - 0.5) * 60.0
+                let z = -1.0 + 19.0 * hash(k, 42.0)
+                let y = ground(x, z)
+                if y < 0.02 { continue }
+                let size = 0.5 + 0.8 * hash(k, 43.0)
+                let pose = bloodshot.Transform3D.at(v(x, y - 0.04, z)).yaw(k * 2.1).scaled(size, size, size)
+                stage.scene3d.instance(r.grass, pose, bloodshot.Material3D {
+                    albedo: v(0.11, 0.085, 0.03), roughness: 0.8, diffuse_transmission: 0.35
+                })
             }
 
             // Pines wherever there is dry, gentle ground.
@@ -352,6 +387,7 @@ priv fn film(s: Settings) -> bloodshot.Scene<World> fails { bloodshot.Error } {
         bark_a: g.add(a.bark), leaf_a: g.add(a.foliage)
         bark_b: g.add(b.bark), leaf_b: g.add(b.foliage)
         card: g.add(bloodshot.Mesh3D.panel())
+        grass: g.add(tuft())
     }
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Dusk")

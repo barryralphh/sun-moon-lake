@@ -1,20 +1,20 @@
-01 base|
-02 sun nearly down|sun_el=1.5
-03 sun high|sun_el=18
-04 sun toward centre|sun_az=8
-05 giant moon|moon_size=7
-06 crescent moon|moon_phase=0.28
-07 moon beside sun|moon_az=12 moon_el=13
-08 no haze|haze=0
-09 thick haze|haze=2.6
-10 mirror water|wind=0.6
-11 windy water|wind=6
-12 clear sky|clouds=0
-13 heavy clouds|clouds=0.68
-14 darker|exposure=0.65
-15 brighter|exposure=1.6
-16 wide lens|lens=18
-17 long lens|lens=50
-18 strong moonlight|moon_light=5
-19 dusty red air|turbidity=7
-20 low camera|camera_y=1.3
+01 new base|
+02 pink sunset|sun_el=1
+03 warmer higher sun|sun_el=6
+04 sun toward centre|sun_az=10
+05 bigger moon|moon_size=7
+06 crescent fixed|moon_phase=0.3
+07 moon beside sun|moon_az=10 moon_el=14
+08 moon higher|moon_el=28
+09 calmer water|wind=2
+10 rougher water|wind=5
+11 fewer clouds|clouds=0.35
+12 more clouds|clouds=0.62
+13 brighter|exposure=1.3
+14 moonlight more|moon_light=7
+15 less haze|haze=0.4
+16 more haze|haze=1.5
+17 lens 32|lens=32
+18 camera higher|camera_y=6
+19 thick grass|grass=2.2
+20 combo pick|sun_el=2 moon_size=6 moon_light=6 exposure=1.2 camera_y=4.5
